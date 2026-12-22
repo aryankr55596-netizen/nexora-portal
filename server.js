@@ -93,7 +93,7 @@ async function callGemini(parts, systemInstruction) {
       'x-goog-api-key': apiKey
     },
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemInstruction }] },
+      systemInstruction: { parts: [{ text: systemInstruction + "\n\nFORMATTING RULES: Write mathematical equations in clean, readable plain text. Do not use LaTeX delimiters such as $, $$, \\(, \\), \\[ or \\]. Use normal mathematical symbols such as ×, ÷, √, ≥ and ≤. Write fractions using clear forms such as (a+b)/2. Preserve step-by-step explanations and mathematical accuracy. Never display raw LaTeX commands." }] },
       contents: [{ role: 'user', parts }],
       generationConfig: { temperature: 0.35, maxOutputTokens: 4096 }
     })
