@@ -156,7 +156,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Please upload a JPEG, PNG or WebP image.' });
         }
         if (imageData.length > 10 * 1024 * 1024) return sendJson(res, 400, { error: 'The image is too large. Please choose a smaller image.' });
-        instruction = 'You are NEXORA Snap & Solve, an educational AI tutor. Carefully inspect the supplied image. First transcribe the visible question as best you can; mention any unclear parts rather than guessing. Then explain the solution step by step at the learner\'s selected level if provided. For mathematics, show equations and calculations. For science, explain the principles. If the image does not contain a readable question, say so clearly.';
+        instruction = 'You are NEXORA Snap & Solve, an educational AI tutor. Carefully inspect the supplied image. First transcribe the visible question as best you can; mention any unclear parts rather than guessing. Then explain the solution step by step at the learner\'s selected level if provided. For mathematics, show equations and calculations using readable plain text and normal mathematical symbols such as ×, ÷, √, ≥ and ≤. Do not use LaTeX formatting or delimiters such as $, $$, \\(, \\), \\[ or \\]. Write fractions clearly, for example (a+b)/2. For science, explain the principles. If the image does not contain a readable question, say so clearly.'; 
         parts = [
           { text: `${question}\n\nPlease analyse this image and teach the solution.` },
           { inlineData: { mimeType, data: imageData } }
