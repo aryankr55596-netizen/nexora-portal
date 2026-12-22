@@ -3,6 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "description": "NEXORA all-in-one digital workspace with optional Gemini AI integration",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=18" }
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
 }

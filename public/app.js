@@ -3,7 +3,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const STORE = {
-  profile: 'nexora_profile_v1', transactions: 'nexora_transactions_v1', notes: 'nexora_notes_v1',
+  profile: 'nexora_profile_v1', transactions: 'nexora_transactions_v1', startingMoney: 'nexora_starting_money_v1', savingsGoal: 'nexora_savings_goal_v1', notes: 'nexora_notes_v1',
   tasks: 'nexora_tasks_v1', studies: 'nexora_studies_v1', budget: 'nexora_budget_v1',
   theme: 'nexora_theme_v1', activity: 'nexora_activity_v1', chat: 'nexora_chat_v1'
 };
@@ -34,14 +34,13 @@ function updateProfileUI() {
 function openProfile() { $('#profileName').value = getProfile().name === 'NEXORA User' ? '' : getProfile().name; $('#profileModal').classList.remove('hidden'); }
 
 const features = [
-  { key:'finance', icon:'◈', tone:'violet', title:'Finance Manager', desc:'Track income, expenses and budgets.' },
+  { key:'finance', icon:'◈', tone:'violet', title:'Finance Manager', desc:'Track your starting money, expenses and savings goals.' },
   { key:'counter', icon:'✳', tone:'green', title:'My Counter', desc:'Ask an AI tutor to explain your doubts.' },
   { key:'snap', icon:'▣', tone:'orange', title:'Snap & Solve', desc:'Capture a question and get an explanation.' },
   { key:'writer', icon:'✎', tone:'blue', title:'AI Writer', desc:'Improve grammar, clarity and writing.' },
   { key:'calculator', icon:'⌗', tone:'violet', title:'Smart Calculator', desc:'Everyday maths and scientific tools.' },
   { key:'notes', icon:'▤', tone:'orange', title:'Notes Manager', desc:'Keep thoughts and study notes together.' },
-  { key:'tasks', icon:'✓', tone:'green', title:'Productivity', desc:'Plan tasks and track small wins.' },
-  { key:'planner', icon:'◷', tone:'blue', title:'Study Planner', desc:'Organise subjects and study sessions.' }
+  { key:'productivity', icon:'✓', tone:'green', title:'Study & Productivity', desc:'Plan study sessions, manage tasks and track progress in one place.' }
 ];
 function featureCard(item, compact = false) {
   return `<a href="#${item.key}" class="${compact ? 'quick-tool' : 'feature-card'}" data-go="${item.key}"><span class="tool-icon tone-${item.tone}">${item.icon}</span><strong>${item.title}</strong><p>${item.desc}</p>${compact ? '' : '<span class="feature-arrow">↗</span>'}</a>`;
@@ -62,9 +61,10 @@ function renderFAQs() {
   $('#faqList').innerHTML = faqs.map(([q,a]) => `<div class="faq-item"><div class="faq-question" tabindex="0"><strong>${q}</strong><span>＋</span></div><div class="faq-answer">${a}</div></div>`).join('');
 }
 
-const pageNames = { home:'Home', dashboard:'Dashboard', finance:'Finance Manager', counter:'My Counter', snap:'Snap & Solve', writer:'AI Writer', calculator:'Smart Calculator', notes:'Notes Manager', tasks:'Productivity', planner:'Study Planner', about:'About NEXORA' };
+const pageNames = { home:'Home', dashboard:'Dashboard', finance:'Finance Manager', counter:'My Counter', snap:'Snap & Solve', writer:'AI Writer', calculator:'Smart Calculator', notes:'Notes Manager', productivity:'Study & Productivity', tasks:'Study & Productivity', planner:'Study & Productivity', about:'About NEXORA' };
 function navigate(page) {
   if (!pageNames[page]) page = 'dashboard';
+  if (page === 'tasks' || page === 'planner') page = 'productivity';
   $$('.page').forEach(el => el.classList.toggle('active', el.id === `page-${page}`));
   $$('.nav-link[data-page]').forEach(link => link.classList.toggle('active', link.dataset.page === page));
   $('#pageTitle').textContent = pageNames[page];
@@ -72,8 +72,7 @@ function navigate(page) {
   if (page === 'dashboard') renderDashboard();
   if (page === 'finance') renderFinance();
   if (page === 'notes') renderNotes();
-  if (page === 'tasks') renderTasks();
-  if (page === 'planner') renderStudies();
+  if (page === 'productivity') { renderTasks(); renderStudies(); }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function routeFromHash() {
@@ -86,34 +85,70 @@ function renderActivity() {
   const entries = read(STORE.activity, []);
   $('#recentActivity').innerHTML = entries.length ? entries.slice(0, 5).map(item => `<div class="activity-item"><span class="activity-dot"></span><div><strong>${esc(item.title)}</strong><small>${esc(item.detail || new Date(item.at).toLocaleString())}</small></div></div>`).join('') : '<div class="empty-state compact">Your recent activity will appear here.</div>';
 }
+function ensureStudentFinanceData() {
+  // Preserve an earlier opening-balance setting or convert old income entries into starting money once.
+  if (localStorage.getItem(STORE.startingMoney) === null) {
+    const oldOpening = localStorage.getItem('nexoraOpeningBalance');
+    if (oldOpening !== null) {
+      let parsed = 0;
+      try { parsed = Number(JSON.parse(oldOpening)); } catch { parsed = 0; }
+      write(STORE.startingMoney, Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+    } else {
+      const oldTransactions = read(STORE.transactions, []);
+      const oldIncome = oldTransactions.filter(t => t.type === 'income').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      write(STORE.startingMoney, oldIncome);
+    }
+  }
+  // This student-focused version records expenses only. Keep expenses and remove obsolete income entries.
+  const saved = read(STORE.transactions, []);
+  if (saved.some(t => t.type !== 'expense')) write(STORE.transactions, saved.filter(t => t.type === 'expense'));
+}
+function getFinanceTotals() {
+  ensureStudentFinanceData();
+  const transactions = read(STORE.transactions, []).filter(t => t.type === 'expense');
+  const startingMoney = Math.max(0, Number(read(STORE.startingMoney, 0)) || 0);
+  const expenses = transactions.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const monthKey = dateToday().slice(0, 7);
+  const monthExpenses = transactions.filter(t => (t.date || '').slice(0, 7) === monthKey).reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  return { transactions, startingMoney, expenses, balance: startingMoney - expenses, monthExpenses };
+}
 function renderDashboard() {
-  const tx = read(STORE.transactions, []), tasks = read(STORE.tasks, []), notes = read(STORE.notes, []), studies = read(STORE.studies, []);
-  const balance = tx.reduce((sum, item) => sum + (item.type === 'income' ? item.amount : -item.amount), 0);
-  $('#dashBalance').textContent = money(balance);
+  const tasks = read(STORE.tasks, []), notes = read(STORE.notes, []), studies = read(STORE.studies, []);
+  $('#dashBalance').textContent = money(getFinanceTotals().balance);
   $('#dashTasks').textContent = tasks.filter(t => t.done).length;
   $('#dashTasksSub').textContent = `${tasks.filter(t => !t.done).length} open tasks`;
   $('#dashNotes').textContent = notes.length;
   $('#dashSessions').textContent = studies.length;
   updateProfileUI(); renderActivity();
 }
-
-// Finance manager
+// Student-friendly Finance Manager: starting money minus recorded expenses.
 function renderFinance() {
-  const transactions = read(STORE.transactions, []);
-  const income = transactions.filter(t => t.type === 'income').reduce((s,t) => s + t.amount, 0);
-  const expenses = transactions.filter(t => t.type === 'expense').reduce((s,t) => s + t.amount, 0);
-  $('#incomeTotal').textContent = money(income); $('#expenseTotal').textContent = money(expenses); $('#financeBalance').textContent = money(income - expenses);
-  const budget = Number(read(STORE.budget, 0));
-  const monthExpenses = transactions.filter(t => t.type === 'expense' && (t.date || '').slice(0,7) === dateToday().slice(0,7)).reduce((s,t) => s + t.amount, 0);
-  $('#budgetCaption').textContent = budget > 0 ? `${money(monthExpenses)} spent of ${money(budget)} this month` : 'No budget set';
+  const { transactions, startingMoney, expenses, balance, monthExpenses } = getFinanceTotals();
+  const budget = Number(read(STORE.budget, 0)) || 0;
+  const savingsGoal = Number(read(STORE.savingsGoal, 0)) || 0;
+  $('#startingMoneyInput').value = startingMoney;
+  $('#financeBalance').textContent = money(balance);
+  $('#expenseTotal').textContent = money(expenses);
+  $('#monthExpenseTotal').textContent = money(monthExpenses);
+  $('#monthExpenseCaption').textContent = `${transactions.filter(t => (t.date || '').slice(0,7) === dateToday().slice(0,7)).length} expense entries this month`;
+  $('#budgetCaption').textContent = budget > 0 ? `${money(monthExpenses)} spent of ${money(budget)} this month` : 'No monthly limit set';
+  $('#monthlySnapshotSpent').textContent = money(monthExpenses);
+  $('#monthlySnapshotLimit').textContent = budget > 0 ? money(budget) : 'Not set';
+  $('#monthlySnapshotBalance').textContent = money(balance);
+  $('#savingsGoalInput').value = savingsGoal || '';
+  const goalPercent = savingsGoal > 0 ? Math.max(0, Math.min(100, balance / savingsGoal * 100)) : 0;
+  $('#savingsGoalProgress').style.width = `${goalPercent}%`;
+  $('#savingsGoalCaption').textContent = savingsGoal > 0 ? `${money(Math.max(0, balance))} of ${money(savingsGoal)} available · ${Math.floor(goalPercent)}% of goal` : 'Set a goal to track your progress.';
+
   const totals = {};
-  transactions.filter(t => t.type === 'expense').forEach(t => totals[t.category] = (totals[t.category] || 0) + t.amount);
+  transactions.forEach(t => totals[t.category] = (totals[t.category] || 0) + (Number(t.amount) || 0));
   const categories = Object.entries(totals).sort((a,b) => b[1] - a[1]);
   const max = categories[0]?.[1] || 1;
-  $('#spendingBreakdown').innerHTML = categories.length ? categories.slice(0,6).map(([category, amount]) => `<div class="breakdown-row"><span>${esc(category)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, amount / max * 100)}%"></div></div><strong>${money(amount)}</strong></div>`).join('') : '<div class="empty-state">Add expenses to see your breakdown.</div>';
+  $('#spendingBreakdown').innerHTML = categories.length ? categories.slice(0,7).map(([category, amount]) => `<div class="breakdown-row"><span>${esc(category)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, amount / max * 100)}%"></div></div><strong>${money(amount)}</strong></div>`).join('') : '<div class="empty-state">Add your first expense to see the breakdown.</div>';
+
   const filter = $('#transactionFilter').value;
-  const visible = transactions.filter(t => filter === 'all' || t.type === filter).sort((a,b) => b.createdAt - a.createdAt);
-  $('#transactionRows').innerHTML = visible.length ? visible.map(t => `<tr><td><strong>${esc(t.description || t.category)}</strong></td><td>${esc(t.category)}</td><td>${formatDate(t.date)}</td><td><span class="type-tag type-${t.type}">${t.type}</span></td><td class="align-right ${t.type === 'income' ? 'amount-positive':'amount-negative'}">${t.type === 'income' ? '+':'−'}${money(t.amount)}</td><td><button class="row-action" data-delete-tx="${t.id}" title="Delete transaction">×</button></td></tr>`).join('') : '<tr><td colspan="6" class="empty-cell">No transactions to show.</td></tr>';
+  const visible = transactions.filter(t => filter === 'all' || (t.date || '').slice(0,7) === dateToday().slice(0,7)).sort((a,b) => b.createdAt - a.createdAt);
+  $('#transactionRows').innerHTML = visible.length ? visible.map(t => `<tr><td><strong>${esc(t.description || t.category)}</strong></td><td>${esc(t.category)}</td><td>${formatDate(t.date)}</td><td class="align-right amount-negative">−${money(t.amount)}</td><td><button class="row-action" data-delete-tx="${t.id}" title="Delete expense" aria-label="Delete expense">×</button></td></tr>`).join('') : '<tr><td colspan="5" class="empty-cell">No expenses in this view. Add one above.</td></tr>';
   renderDashboard();
 }
 $('#transactionDate').value = dateToday();
@@ -121,29 +156,39 @@ $('#transactionForm').addEventListener('submit', event => {
   event.preventDefault();
   const amount = Number($('#transactionAmount').value);
   if (!Number.isFinite(amount) || amount <= 0) return toast('Enter an amount greater than zero.');
-  const transactions = read(STORE.transactions, []);
-  transactions.push({ id: Date.now(), type: $('#transactionType').value, amount, category: $('#transactionCategory').value, date: $('#transactionDate').value || dateToday(), description: $('#transactionDescription').value.trim(), createdAt: Date.now() });
+  const transactions = read(STORE.transactions, []).filter(t => t.type === 'expense');
+  transactions.push({ id: Date.now(), type: 'expense', amount, category: $('#transactionCategory').value, date: $('#transactionDate').value || dateToday(), description: $('#transactionDescription').value.trim(), createdAt: Date.now() });
   write(STORE.transactions, transactions); event.target.reset(); $('#transactionDate').value = dateToday();
-  addActivity('Transaction saved', `${money(amount)} · ${$('#transactionType').value}`); renderFinance(); toast('Transaction saved.');
+  addActivity('Expense recorded', `${money(amount)} · ${$('#transactionCategory').value}`); renderFinance(); toast('Expense saved.');
+});
+$('#saveStartingMoney').addEventListener('click', () => {
+  const amount = Number($('#startingMoneyInput').value);
+  if (!Number.isFinite(amount) || amount < 0) return toast('Enter a valid starting amount.');
+  write(STORE.startingMoney, amount); renderFinance(); toast('Starting money updated.');
+});
+$('#saveSavingsGoal').addEventListener('click', () => {
+  const amount = Number($('#savingsGoalInput').value);
+  if (!Number.isFinite(amount) || amount < 0) return toast('Enter a valid savings goal.');
+  write(STORE.savingsGoal, amount); renderFinance(); toast(amount > 0 ? 'Savings goal saved.' : 'Savings goal cleared.');
 });
 $('#transactionFilter').addEventListener('change', renderFinance);
 $('#transactionRows').addEventListener('click', event => {
   const button = event.target.closest('[data-delete-tx]'); if (!button) return;
   const rows = read(STORE.transactions, []).filter(t => String(t.id) !== button.dataset.deleteTx);
-  write(STORE.transactions, rows); renderFinance(); toast('Transaction deleted.');
+  write(STORE.transactions, rows); renderFinance(); toast('Expense deleted.');
 });
 $('#setBudget').addEventListener('click', () => {
-  const current = Number(read(STORE.budget, 0)); const input = prompt('Set your monthly budget in rupees:', current || '');
+  const current = Number(read(STORE.budget, 0)); const input = prompt('Set your monthly spending limit in rupees:', current || '');
   if (input === null) return; const amount = Number(input);
-  if (!Number.isFinite(amount) || amount < 0) return toast('Enter a valid budget amount.');
-  write(STORE.budget, amount); renderFinance(); toast('Monthly budget updated.');
+  if (!Number.isFinite(amount) || amount < 0) return toast('Enter a valid monthly limit.');
+  write(STORE.budget, amount); renderFinance(); toast('Monthly spending limit updated.');
 });
 $('#exportFinance').addEventListener('click', () => {
-  const rows = read(STORE.transactions, []);
-  if (!rows.length) return toast('There are no transactions to export.');
-  const csv = [['Type','Amount INR','Category','Date','Description'], ...rows.map(t => [t.type,t.amount,t.category,t.date,t.description])]
+  const rows = read(STORE.transactions, []).filter(t => t.type === 'expense');
+  if (!rows.length) return toast('There are no expenses to export.');
+  const csv = [['Amount INR','Category','Date','Description'], ...rows.map(t => [t.amount,t.category,t.date,t.description])]
     .map(row => row.map(cell => `"${String(cell ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
-  downloadBlob(csv, 'nexora-finance.csv', 'text/csv');
+  downloadBlob(csv, 'nexora-expenses.csv', 'text/csv');
 });
 function downloadBlob(content, filename, type) { const blob = new Blob([content], {type}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url); }
 
@@ -167,7 +212,13 @@ async function checkAiStatus() {
     [$('#aiStatus'), $('#snapAiStatus'), $('#writerAiStatus')].forEach(chip => { if (chip) { chip.classList.add('disconnected'); chip.innerHTML = '<i></i> Start NEXORA server'; } });
   }
 }
-function formatAnswerText(text) { return esc(text).replace(/\n/g, '<br>'); }
+function formatAnswerText(text) {
+  return esc(text)
+    .replace(/([A-Za-z0-9)\]])\^\(([^)]+)\)/g, '$1<sup>$2</sup>')
+    .replace(/([A-Za-z0-9)\]])\^\{([^}]+)\}/g, '$1<sup>$2</sup>')
+    .replace(/([A-Za-z0-9)\]])\^([+-]?\d+)/g, '$1<sup>$2</sup>')
+    .replace(/\n/g, '<br>');
+}
 function addChatMessage(role, text) {
   const isUser = role === 'user'; const row = document.createElement('div'); row.className = `message-row ${isUser ? 'user-row' : 'bot-row'}`;
   row.innerHTML = `${isUser ? '' : '<div class="message-avatar">N</div>'}<div class="message ${isUser ? 'user-message' : 'bot-message'}"><span class="message-label">${isUser ? 'YOU' : 'NEXORA TUTOR'}</span><p>${formatAnswerText(text)}</p></div>`;
@@ -268,32 +319,50 @@ $('#calcKeys').addEventListener('click', event => {
 });
 $('#convertButton').addEventListener('click', () => {
   const value=Number($('#convertValue').value); if(!Number.isFinite(value)) return toast('Enter a valid number.');
-  const formulas={'km-mi':v=>v*.621371,'mi-km':v=>v/0.621371,'kg-lb':v=>v*2.20462,'lb-kg':v=>v/2.20462,'cm-in':v=>v/2.54,'in-cm':v=>v*2.54,'c-f':v=>v*9/5+32,'f-c':v=>(v-32)*5/9};
+  const formulas={'km-m':v=>v*1000,'m-km':v=>v/1000,'m-cm':v=>v*100,'cm-m':v=>v/100,'km-mi':v=>v*.621371,'mi-km':v=>v/0.621371,'kg-g':v=>v*1000,'g-kg':v=>v/1000,'g-mg':v=>v*1000,'mg-g':v=>v/1000,'l-ml':v=>v*1000,'ml-l':v=>v/1000,'quintal-kg':v=>v*100,'kg-quintal':v=>v/100,'acre-sqft':v=>v*43560,'sqft-acre':v=>v/43560,'hectare-acre':v=>v*2.47105,'acre-hectare':v=>v/2.47105,'cm-in':v=>v/2.54,'in-cm':v=>v*2.54,'c-f':v=>v*9/5+32,'f-c':v=>(v-32)*5/9};
   const result=formulas[$('#convertType').value](value); $('#conversionResult').textContent=Number(result.toFixed(4)).toLocaleString('en-IN');
 });
 
-// Notes manager
-function renderNotes() {
-  const query=$('#notesSearch').value.toLowerCase(); const notes=read(STORE.notes, []).filter(n => `${n.title} ${n.body} ${n.category}`.toLowerCase().includes(query)).sort((a,b)=>b.updatedAt-a.updatedAt);
-  $('#notesCount').textContent=`${notes.length} note${notes.length===1?'':'s'}`;
-  $('#notesGrid').innerHTML=notes.length?notes.map(n=>`<article class="note-card" data-edit-note="${n.id}"><span class="note-category">${esc(n.category)}</span><h3>${esc(n.title)}</h3><p>${esc(n.body)}</p><small>Updated ${new Date(n.updatedAt).toLocaleDateString('en-IN',{day:'2-digit',month:'short'})} · Click to edit</small></article>`).join(''):'<div class="empty-state">No matching notes. Create a note to get started.</div>';
+// Notes manager — rich text, search, pinning and safe legacy-note compatibility
+const NOTE_ALLOWED_TAGS = new Set(['B','STRONG','I','EM','U','P','BR','H2','H3','UL','OL','LI','SUP','SUB','BLOCKQUOTE']);
+function cleanNoteHtml(input){
+ const template=document.createElement('template');template.innerHTML=String(input||'');
+ const walk=node=>[...node.childNodes].forEach(child=>{if(child.nodeType===1){if(!NOTE_ALLOWED_TAGS.has(child.tagName))child.replaceWith(document.createTextNode(child.textContent||''));else{[...child.attributes].forEach(attr=>child.removeAttribute(attr.name));walk(child);}}else if(child.nodeType!==3)child.remove();});
+ walk(template.content);return template.innerHTML;
 }
-function openNote(note=null) {
-  $('#noteModalTitle').textContent=note?'Edit note':'Create a note'; $('#noteId').value=note?.id||''; $('#noteTitle').value=note?.title||''; $('#noteCategory').value=note?.category||'General'; $('#noteBody').value=note?.body||''; $('#noteModal').classList.remove('hidden');
+function notePlainText(value){const box=document.createElement('div');box.innerHTML=cleanNoteHtml(value);return box.textContent||'';}
+function renderNotes(){
+ const query=$('#notesSearch').value.toLowerCase();
+ const notes=read(STORE.notes,[]).filter(n=>`${n.title} ${notePlainText(n.body)} ${n.category}`.toLowerCase().includes(query)).sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||b.updatedAt-a.updatedAt);
+ $('#notesCount').textContent=`${notes.length} note${notes.length===1?'':'s'}`;
+ $('#notesGrid').innerHTML=notes.length?notes.map(n=>`<article class="note-card ${n.pinned?'pinned-note':''}" data-edit-note="${n.id}"><div class="note-card-top"><span class="note-category">${esc(n.category)}</span><span class="note-card-actions"><button type="button" class="note-pin" data-pin-note="${n.id}" title="${n.pinned?'Unpin':'Pin'} note">${n.pinned?'★':'☆'}</button><button type="button" class="note-delete" data-delete-note="${n.id}" title="Delete note">×</button></span></div><h3>${esc(n.title)}</h3><div class="note-preview">${cleanNoteHtml(n.body)}</div><small>Updated ${new Date(n.updatedAt).toLocaleDateString('en-IN',{day:'2-digit',month:'short'})} · Click to edit</small></article>`).join(''):'<div class="empty-state">No matching notes. Create a note to get started.</div>';
 }
-$('#newNote').addEventListener('click',()=>openNote()); $('#notesSearch').addEventListener('input',renderNotes);
-$('#notesGrid').addEventListener('click',event=>{const card=event.target.closest('[data-edit-note]');if(!card)return;const note=read(STORE.notes,[]).find(n=>String(n.id)===card.dataset.editNote);if(note)openNote(note);});
+function openNote(note=null){
+ $('#noteModalTitle').textContent=note?'Edit note':'Create a note';$('#noteId').value=note?.id||'';$('#noteTitle').value=note?.title||'';$('#noteCategory').value=note?.category||'General';$('#noteBody').value=note?.body||'';$('#noteEditor').innerHTML=note?cleanNoteHtml(note.body):'';$('#noteModal').classList.remove('hidden');
+}
+$('#newNote').addEventListener('click',()=>openNote());$('#notesSearch').addEventListener('input',renderNotes);
+$('#notesGrid').addEventListener('click',event=>{
+ const remove=event.target.closest('[data-delete-note]');
+ if(remove){event.stopPropagation();if(!confirm('Delete this note? This cannot be undone.'))return;write(STORE.notes,read(STORE.notes,[]).filter(n=>String(n.id)!==remove.dataset.deleteNote));renderNotes();renderDashboard();toast('Note deleted.');return;}
+ const pin=event.target.closest('[data-pin-note]');
+ if(pin){event.stopPropagation();const notes=read(STORE.notes,[]);const item=notes.find(n=>String(n.id)===pin.dataset.pinNote);if(item){item.pinned=!item.pinned;write(STORE.notes,notes);renderNotes();}return;}
+ const card=event.target.closest('[data-edit-note]');if(!card)return;const note=read(STORE.notes,[]).find(n=>String(n.id)===card.dataset.editNote);if(note)openNote(note);
+});
+$$('[data-note-command]').forEach(button=>button.addEventListener('click',()=>{$('#noteEditor').focus();const cmd=button.dataset.noteCommand;if(cmd==='formatBlock')document.execCommand(cmd,false,button.dataset.noteValue);else document.execCommand(cmd,false,null);}));
+$('#noteEditor').addEventListener('input',()=>{$('#noteBody').value=notePlainText($('#noteEditor').innerHTML);});
 $('#noteForm').addEventListener('submit',event=>{
-  event.preventDefault();const notes=read(STORE.notes,[]);const id=$('#noteId').value;const existing=notes.find(n=>String(n.id)===id);
-  const note={id:id?Number(id):Date.now(),title:$('#noteTitle').value.trim(),category:$('#noteCategory').value,body:$('#noteBody').value.trim(),updatedAt:Date.now()};
-  if(existing)Object.assign(existing,note);else notes.push(note);write(STORE.notes,notes);$('#noteModal').classList.add('hidden');renderNotes();renderDashboard();addActivity(existing?'Updated a note':'Created a note',note.title);toast('Note saved.');
+ event.preventDefault();const notes=read(STORE.notes,[]);const id=$('#noteId').value;const existing=notes.find(n=>String(n.id)===id);const body=cleanNoteHtml($('#noteEditor').innerHTML);
+ if(!notePlainText(body).trim())return toast('Write something in your note first.');
+ if(notePlainText(body).length>12000)return toast('Keep each note under 12,000 characters.');
+ const note={id:id?Number(id):Date.now(),title:$('#noteTitle').value.trim(),category:$('#noteCategory').value,body,updatedAt:Date.now(),pinned:Boolean(existing?.pinned)};
+ if(existing)Object.assign(existing,note);else notes.push(note);write(STORE.notes,notes);$('#noteModal').classList.add('hidden');renderNotes();renderDashboard();addActivity(existing?'Updated a note':'Created a note',note.title);toast('Note saved.');
 });
 
 // Productivity tasks
 function renderTasks() {
   const all=read(STORE.tasks,[]),filter=$('#taskFilter').value;const tasks=all.filter(t=>filter==='all'||(filter==='done'?t.done:!t.done)).sort((a,b)=>Number(a.done)-Number(b.done)||a.createdAt-b.createdAt);
   $('#taskList').innerHTML=tasks.length?tasks.map(t=>`<div class="task-item ${t.done?'done':''}"><button class="task-check" data-toggle-task="${t.id}" aria-label="Mark task complete">${t.done?'✓':''}</button><div class="task-info"><strong>${esc(t.title)}</strong><small>${t.due?`Due ${formatDate(t.due)}`:'No due date'}</small></div><span class="priority ${esc(t.priority)}">${esc(t.priority)}</span><button class="task-delete" data-delete-task="${t.id}" aria-label="Delete task">×</button></div>`).join(''):'<div class="empty-state">No tasks in this view.</div>';
-  const done=all.filter(t=>t.done).length, percent=all.length?Math.round(done/all.length*100):0; $('#taskProgressText').textContent=`${percent}% complete`; $('#taskProgressBar').style.width=`${percent}%`; renderDashboard();
+  const done=all.filter(t=>t.done).length, percent=all.length?Math.round(done/all.length*100):0; $('#taskProgressLabel').textContent=`${percent}% complete`; $('#taskProgressText').textContent=`${percent}%`; $('#taskProgressSub').textContent=`${done} of ${all.length} tasks completed`; $('#taskProgressBar').style.width=`${percent}%`; renderDashboard();
 }
 $('#taskDue').value=''; $('#taskForm').addEventListener('submit',event=>{event.preventDefault();const tasks=read(STORE.tasks,[]);const title=$('#taskTitle').value.trim();tasks.push({id:Date.now(),title,due:$('#taskDue').value,priority:$('#taskPriority').value,done:false,createdAt:Date.now()});write(STORE.tasks,tasks);event.target.reset();renderTasks();addActivity('Added a task',title);toast('Task added.');});
 $('#taskFilter').addEventListener('change',renderTasks);
@@ -307,7 +376,7 @@ $('#taskList').addEventListener('click',event=>{
 // Study planner
 function renderStudies(){
   const studies=read(STORE.studies,[]).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
-  $('#studyMinutes').textContent=`${studies.reduce((sum,s)=>sum+s.duration,0)} MIN`;
+  const minutes=studies.reduce((sum,s)=>sum+s.duration,0); $('#studyMinutes').textContent=`${minutes} MIN`; $('#studyMinutesBadge').textContent=`${minutes} MIN`; $('#productivitySessionCount').textContent=studies.length;
   $('#studyList').innerHTML=studies.length?studies.map(s=>{const d=new Date(`${s.date}T00:00:00`);return `<div class="study-item"><div class="study-date"><strong>${d.getDate()}</strong>${d.toLocaleDateString('en-IN',{month:'short'})}</div><div class="study-info"><strong>${esc(s.subject)}</strong><p>${esc(s.focus||'Study session')}</p><small>${esc(s.time||'Time not set')} · ${s.duration} minutes</small></div><button class="task-delete" data-delete-study="${s.id}" aria-label="Delete session">×</button></div>`;}).join(''):'<div class="empty-state">Your study sessions will appear here.</div>';
   renderDashboard();
 }
